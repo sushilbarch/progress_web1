@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ne">
+<head>
+<meta charset="UTF-8">
+<title>Progress Report Manager (Web Version)</title>
+<style>
+    body { font-family: 'Kalimati', Arial, sans-serif; background: #f2f2f2; padding: 20px; }
+    .container { background: white; padding: 20px; border-radius: 8px; max-width: 1200px; margin: auto; }
+    h1 { text-align: center; color: #0055aa; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+    table, th, td { border: 1px solid #ccc; }
+    th, td { padding: 8px; text-align: center; }
+    th { background: #e8e8e8; }
+    input, select { padding: 6px; margin: 4px; width: 95%; }
+    .btn { padding: 8px 16px; margin: 5px; cursor: pointer; border: none; border-radius: 5px; }
+    .btn-primary { background: #007bff; color: white; }
+    .btn-danger { background: #d9534f; color: white; }
+    .btn-success { background: #5cb85c; color: white; }
+    .btn-warning { background: #f0ad4e; color: white; }
+    .modal { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); justify-content:center; align-items:center; }
+    .modal-content { background:white; padding:20px; border-radius:8px; width: 600px; }
+</style>
+
+<!-- SheetJS for Excel Export -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+<div class="container">
+    <h1>प्रगति विवरण व्यवस्थापन (Web Version)</h1>
+
+    <!-- Search -->
+    <input type="text" id="searchBox" placeholder="🔍 खोज्नुहोस् (ब.उ./कार्यक्रम नाम)" style="width:40%;">
+    <button class="btn btn-primary" onclick="loadTable()">Search</button>
+    <button class="btn btn-warning" onclick="resetSearch()">Refresh</button>
+    <button class="btn btn-success" onclick="openModal()">Add New</button>
+    <button class="btn btn-primary" onclick="exportExcel()">Export Excel</button>
+
+    <!-- Records Table -->
+    <table id="dataTable">
+        <thead>
+            <tr>
+                <th>ID</th><th>क्र.स.</th><th>ब.उ.शि.नं</th><th>कार्यक्रम</th>
+                <th>चालु?</th><th>पूँजीगत?</th>
+                <th>विनि चालु</th><th>विनि पूँजी</th><th>विनि जम्मा</th>
+                <th>खर्च चालु</th><th>खर्च पूँजी</th><th>खर्च जम्मा</th>
+                <th>प्रत चालु</th><th>प्रत पूँजी</th><th>प्रत जम्मा</th><th>कैफियत</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<!-- Modal -->
+<div class="modal" id="modalForm">
+    <div class="modal-content">
+        <h3>रेकर्ड प्रविष्ट / सम्पादन</h3>
+
+        <label>क्र.स.</label>
+        <input id="serial">
+
+        <label>ब.उ.शि.नं</label>
+        <select id="bu"></select>
+        <button onclick="addBU()" class="btn btn-warning">➕ Add BU</button>
+
+        <label>कार्यक्रम नाम</label>
+        <input id="budget">
+
+        <h4>विनियोजन (र.हजारमा)</h4>
+        चालु: <input id="vin_chalu" oninput="calcVin()">
+        <input type="checkbox" id="vin_chalu_tick"> चालु
+        <br>
+        पूँजीगत: <input id="vin_punjigat" oninput="calcVin()">
+        <input type="checkbox" id="vin_punjigat_tick"> पूँजीगत
+        <br>
+        जम्मा: <input id="vin_jamma" readonly>
+
+        <h4>खर्च (र.हजारमा)</h4>
+        चालु: <input id="kharcha_chalu" oninput="calcKharcha()">
+        <input type="checkbox" id="kharcha_chalu_tick"> चालु
+        <br>
+        पूँजीगत: <input id="kharcha_punjigat" oninput="calcKharcha()">
+        <input type="checkbox" id="kharcha_punjigat_tick"> पूँजीगत
+        <br>
+        जम्मा: <input id="kharcha_jamma" readonly>
+
+        <label>कैफियत</label>
+        <input id="kaifiyat">
+
+        <br><br>
+
+        <button class="btn btn-success" onclick="saveRecord()">Save</button>
+        <button class="btn btn-danger" onclick="closeModal()">Cancel</button>
+
+        <input type="hidden" id="edit_id">
+    </div>
+</div>
+
+<script>
+// --------------------------------------------------------
+// LocalStorage DB
+// --------------------------------------------------------
+let BU_LIST = [
+ "३४७०१०११ शहरी विकास तथा भवन निर्माण विभाग",
+ "३४७०११०३ सघन शहरी विकास कार्यक्रम",
+ "३४७०१११० नयाँ शहर आयोजना",
+ "३४७०१११४ बस्ती विकास कार्यक्रम"
+];
+
+function loadBU() {
+    let bu = document.getElementById("bu");
+    bu.innerHTML = "";
+    BU_LIST.forEach(b => {
+        let o = document.createElement("option");
+        o.value = o.textContent = b;
+        bu.appendChild(o);
+    });
+}
+
+function addBU() {
+    let newBU = prompt("New BU?");
+    if(newBU && !BU_LIST.includes(newBU)){
+        BU_LIST.push(newBU);
+        loadBU();
+        alert("Added.");
+    }
+}
+
+// --------------------------------------------------------
+// Modal open/close
+// --------------------------------------------------------
+function openModal(record=null){
+    document.getElementById("modalForm").style.display="flex";
+    loadBU();
+
+    if(record){
+        document.getElementById("edit_id").value = record.id;
+        document.getElementById("serial").value = record.serial;
+        document.getElementById("bu").value = record.bu;
+        document.getElementById("budget").value = record.budget;
+
+        document.getElementById("vin_chalu").value = record.vin_chalu;
+        document.getElementById("vin_punjigat").value = record.vin_punjigat;
+        document.getElementById("vin_jamma").value = record.vin_jamma;
+
+        document.getElementById("kharcha_chalu").value = record.kharcha_chalu;
+        document.getElementById("kharcha_punjigat").value = record.kharcha_punjigat;
+        document.getElementById("kharcha_jamma").value = record.kharcha_jamma;
+
+        document.getElementById("vin_chalu_tick").checked = record.has_chalu;
+        document.getElementById("vin_punjigat_tick").checked = record.has_punjigat;
+        document.getElementById("kharcha_chalu_tick").checked = record.has_chalu;
+        document.getElementById("kharcha_punjigat_tick").checked = record.has_punjigat;
+
+        document.getElementById("kaifiyat").value = record.kaifiyat;
+    }
+}
+
+function closeModal(){
+    document.getElementById("modalForm").style.display="none";
+}
+
+// --------------------------------------------------------
+// Auto calculation
+// --------------------------------------------------------
+function calcVin(){
+    let a = Number(document.getElementById("vin_chalu").value) || 0;
+    let b = Number(document.getElementById("vin_punjigat").value) || 0;
+    document.getElementById("vin_jamma").value = a+b;
+}
+
+function calcKharcha(){
+    let a = Number(document.getElementById("kharcha_chalu").value) || 0;
+    let b = Number(document.getElementById("kharcha_punjigat").value) || 0;
+    document.getElementById("kharcha_jamma").value = a+b;
+}
+
+// --------------------------------------------------------
+// Save record
+// --------------------------------------------------------
+function saveRecord(){
+    let id = document.getElementById("edit_id").value;
+    let record = {
+        id: id || Date.now(),
+        serial: document.getElementById("serial").value,
+        bu: document.getElementById("bu").value,
+        budget: document.getElementById("budget").value,
+        has_chalu: document.getElementById("vin_chalu_tick").checked || 
+                    document.getElementById("kharcha_chalu_tick").checked,
+        has_punjigat: document.getElementById("vin_punjigat_tick").checked || 
+                       document.getElementById("kharcha_punjigat_tick").checked,
+
+        vin_chalu: Number(document.getElementById("vin_chalu").value)||0,
+        vin_punjigat: Number(document.getElementById("vin_punjigat").value)||0,
+        vin_jamma: Number(document.getElementById("vin_jamma").value)||0,
+
+        kharcha_chalu: Number(document.getElementById("kharcha_chalu").value)||0,
+        kharcha_punjigat: Number(document.getElementById("kharcha_punjigat").value)||0,
+        kharcha_jamma: Number(document.getElementById("kharcha_jamma").value)||0,
+
+        prat_chalu: function(){ let d=this.vin_chalu; return d? (this.kharcha_chalu/d*100): 0;}(),
+        prat_punjigat: function(){ let d=this.vin_punjigat; return d? (this.kharcha_punjigat/d*100): 0;}(),
+        prat_jamma: function(){ let d=this.vin_jamma; return d? (this.kharcha_jamma/d*100): 0;}(),
+
+        kaifiyat: document.getElementById("kaifiyat").value
+    };
+
+    // Save to localStorage
+    let data = JSON.parse(localStorage.getItem("progress_db")||"[]");
+
+    if(id){
+        data = data.map(r => r.id == id ? record : r);
+    } else {
+        data.push(record);
+    }
+
+    localStorage.setItem("progress_db", JSON.stringify(data));
+    closeModal();
+    loadTable();
+}
+
+// --------------------------------------------------------
+// Load table
+// --------------------------------------------------------
+function loadTable(){
+    let tbody = document.querySelector("#dataTable tbody");
+    tbody.innerHTML = "";
+
+    let search = document.getElementById("searchBox").value.toLowerCase();
+    let data = JSON.parse(localStorage.getItem("progress_db")||"[]");
+
+    data.filter(r =>
+        r.bu.toLowerCase().includes(search) ||
+        r.budget.toLowerCase().includes(search)
+    ).forEach(r => {
+        let tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td>${r.id}</td>
+            <td>${r.serial}</td>
+            <td>${r.bu}</td>
+            <td>${r.budget}</td>
+            <td>${r.has_chalu?'✓':''}</td>
+            <td>${r.has_punjigat?'✓':''}</td>
+            <td>${r.vin_chalu}</td>
+            <td>${r.vin_punjigat}</td>
+            <td>${r.vin_jamma}</td>
+            <td>${r.kharcha_chalu}</td>
+            <td>${r.kharcha_punjigat}</td>
+            <td>${r.kharcha_jamma}</td>
+            <td>${r.prat_chalu.toFixed(2)}</td>
+            <td>${r.prat_punjigat.toFixed(2)}</td>
+            <td>${r.prat_jamma.toFixed(2)}</td>
+            <td>${r.kaifiyat}</td>
+            <td>
+                <button class="btn btn-warning" onclick='openModal(${JSON.stringify(r)})'>Edit</button>
+                <button class="btn btn-danger" onclick='deleteRow(${r.id})'>Delete</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function resetSearch(){ document.getElementById("searchBox").value=""; loadTable(); }
+
+// --------------------------------------------------------
+// Delete row
+// --------------------------------------------------------
+function deleteRow(id){
+    let data = JSON.parse(localStorage.getItem("progress_db")||"[]");
+    data = data.filter(r => r.id != id);
+    localStorage.setItem("progress_db", JSON.stringify(data));
+    loadTable();
+}
+
+// --------------------------------------------------------
+// Export Excel
+// --------------------------------------------------------
+function exportExcel(){
+    let data = JSON.parse(localStorage.getItem("progress_db")||"[]");
+    if(!data.length){ alert("No data."); return; }
+
+    let ws = XLSX.utils.json_to_sheet(data);
+    let wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Progress");
+
+    XLSX.writeFile(wb, "progress_export.xlsx");
+}
+
+// Load table on start
+loadTable();
+</script>
+
+</body>
+</html>
